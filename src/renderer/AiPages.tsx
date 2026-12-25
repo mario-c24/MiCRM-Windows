@@ -58,7 +58,7 @@ function sectionCommand(text: string): AppSection | undefined {
 }
 export function Assistant({ say, goSettings, go, turns, setTurns }: { say: Say; goSettings: () => void; go: (p: AppSection) => void; turns: Turn[]; setTurns: React.Dispatch<React.SetStateAction<Turn[]>> }) {
   const [text, setText] = useState(''); const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false); const [transcribing, setTranscribing] = useState(false); const [voiceReady, setVoiceReady] = useState(false); const recorder = useRef<MediaRecorder | null>(null); const micStream = useRef<MediaStream | null>(null); const recordTimer = useRef<number | undefined>(undefined); const voiceConsent = useRef(false);
+  const [listening, setListening] = useState(false); const [transcribing, setTranscribing] = useState(false); const [voiceReady, setVoiceReady] = useState(false); const recorder = useRef<MediaRecorder | null>(null); const micStream = useRef<MediaStream | null>(null); const recordTimer = useRef<number | undefined>(undefined); const voiceConsent = useRef(false); const aiUseConsent = useRef(false);
   const [ready, setReady] = useState<boolean | null>(null); const end = useRef<HTMLDivElement>(null);
   useEffect(() => { setVoiceReady(!!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'); return () => { if(recordTimer.current)window.clearTimeout(recordTimer.current); try{recorder.current?.stop()}catch{} micStream.current?.getTracks().forEach(t=>t.stop()); window.speechSynthesis?.cancel(); }; }, []);
   useEffect(() => { api.aiConfig().then(c => setReady(c.hasKey[c.provider] && !!c.model)).catch(() => setReady(false)); }, []);
@@ -69,6 +69,7 @@ export function Assistant({ say, goSettings, go, turns, setTurns }: { say: Say; 
     const t = (spokenText ?? text).trim(); if (!t || busy) return;
     const target=sectionCommand(t);
     if(target){setTurns(a=>[...a,{role:'user',content:t},{role:'assistant',content:'Abriendo esa sección.'}]);setText('');if(speakReply){const u=new SpeechSynthesisUtterance('Abriendo esa sección.');u.lang='es-DO';window.speechSynthesis?.speak(u)}go(target);return;}
+    if(!aiUseConsent.current){if(!window.confirm('MiCRM enviará tu mensaje y el contexto necesario de clientes o seguimientos al proveedor de IA configurado. Revisa sus condiciones y asegúrate de tener autorización para compartir datos de terceros. ¿Enviar?'))return;aiUseConsent.current=true;}
     const history: ChatMsg[] = turns.map(x => ({ role: x.role, content: x.content }));
     setTurns(a => [...a, { role: 'user', content: t }]); setText(''); setBusy(true);
     try { const r = await api.aiChat(t, history); setTurns(a => [...a, { role: 'assistant', content: r.reply, proposals: r.proposals }]); if(speakReply&&'speechSynthesis'in window){const u=new SpeechSynthesisUtterance(r.reply);u.lang='es-DO';window.speechSynthesis.cancel();window.speechSynthesis.speak(u);} }
@@ -79,7 +80,7 @@ export function Assistant({ say, goSettings, go, turns, setTurns }: { say: Say; 
     if(!voiceReady){say('Este dispositivo no ofrece captura de audio compatible.');return;}
     const config=await api.aiConfig();
     if(config.provider!=='gemini'||!config.hasKey.gemini||!config.model){say('La voz requiere una clave y un modelo Gemini configurados en Ajustes > Inteligencia artificial.');return;}
-    if(!voiceConsent.current){if(!window.confirm('MiCRM grabará hasta 20 segundos y enviará ese audio a Gemini para transcribirlo. Después enviará la transcripción a tu proveedor de IA para responder. No grabes a otras personas sin su autorización. ¿Continuar?'))return;voiceConsent.current=true;}
+    if(!voiceConsent.current){if(!window.confirm('MiCRM grabará hasta 20 segundos y enviará ese audio a Gemini para transcribirlo. Después enviará la transcripción a tu proveedor de IA para responder. No grabes a otras personas sin su autorización. ¿Continuar?'))return;voiceConsent.current=true;aiUseConsent.current=true;}
     try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});micStream.current=stream;
       const choices=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'];const chosen=choices.find(m=>MediaRecorder.isTypeSupported(m));
