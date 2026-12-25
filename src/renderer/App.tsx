@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import { LayoutDashboard, Users, Sparkles, Settings as Cog, Bell, Sun, Moon, Plus, UserCheck, CalendarClock, MessageCircle, Database, Palette, ShieldCheck, Plug, Mic, BellRing, Bot, Check, Lock } from 'lucide-react';
+import { LayoutDashboard, Users, Sparkles, Settings as Cog, Bell, Sun, Moon, Plus, UserCheck, CalendarClock, MessageCircle, Database, Palette, ShieldCheck, Plug, Mic, BellRing, Bot, Check, Lock, FileText, StickyNote, BarChart3 } from 'lucide-react';
 import { api } from './api';
 import { usePrefs, type Prefs } from './prefs';
 import { Backdrop } from './Backdrop';
 import { ClientsPage, StatusPill, label, STATUS_DOT } from './Clients';
 import { AiSettings, Assistant, type Turn } from './AiPages';
 import { Storage } from './Storage';
+import { DocumentsPage, NotesPage, ReportsPage, TelegramSettings } from './Workspace';
 import { CLIENT_STATUSES, type Stats } from '../shared/types';
 
-type Page = 'panel' | 'clientes' | 'asistente' | 'config';
+type Page = 'panel' | 'clientes' | 'asistente' | 'documentos' | 'notas' | 'reportes' | 'config';
 type Tab = 'ia' | 'apariencia' | 'almacenamiento' | 'seguridad' | 'integraciones' | 'audio' | 'notificaciones';
 const TITLES: Record<Page, [string, string]> = {
   panel: ['Panel', 'Resumen de tu actividad comercial'], clientes: ['Clientes', 'Fichas, historial y seguimientos'],
-  asistente: ['Asistente', 'Consulta y gestiona con lenguaje natural'], config: ['Configuración', 'IA, apariencia, seguridad y más']
+  asistente: ['Asistente', 'Consulta y gestiona con lenguaje natural'], documentos: ['Documentos', 'Importa texto y consúltalo con la IA'], notas: ['Notas', 'Notas y recordatorios'], reportes: ['Reportes', 'Informes de empresa y análisis de clientes'], config: ['Configuración', 'IA, apariencia, seguridad y más']
 };
 const today = () => new Date().toISOString().slice(0, 10);
 const ago = (iso: string) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`; };
@@ -27,7 +28,7 @@ export default function App() {
   const go = (p: Page) => { setPage(p); setBell(false); };
   const openClient = (id: number) => { setOpenId(id); go('clientes'); };
   useEffect(() => { api.stats().then(setDue).catch(() => {}); }, [page]);
-  const nav: [Page, string, ReactElement][] = [['panel', 'Panel', <LayoutDashboard size={20} />], ['clientes', 'Clientes', <Users size={20} />], ['asistente', 'Asistente', <Sparkles size={20} />], ['config', 'Ajustes', <Cog size={20} />]];
+  const nav: [Page, string, ReactElement][] = [['panel', 'Panel', <LayoutDashboard size={20} />], ['clientes', 'Clientes', <Users size={20} />], ['asistente', 'Asistente', <Sparkles size={20} />], ['documentos', 'Documentos', <FileText size={20} />], ['notas', 'Notas', <StickyNote size={20} />], ['reportes', 'Reportes', <BarChart3 size={20} />], ['config', 'Ajustes', <Cog size={20} />]];
   const alerts = due ? due.followups.length : 0;
   return <>
     <Backdrop mode={prefs.bg} />
@@ -54,6 +55,9 @@ export default function App() {
           {page === 'panel' && <Panel go={go} openClient={openClient} newClient={() => { setStartNew(true); go('clientes'); }} theme={prefs.theme} />}
           {page === 'clientes' && <ClientsPage say={say} openId={openId} clearOpen={() => setOpenId(null)} startNew={startNew} clearNew={() => setStartNew(false)} />}
           {page === 'asistente' && <Assistant say={say} goSettings={() => { setTab('ia'); go('config'); }} turns={turns} setTurns={setTurns} />}
+          {page === 'documentos' && <DocumentsPage say={say} />}
+          {page === 'notas' && <NotesPage say={say} />}
+          {page === 'reportes' && <ReportsPage say={say} />}
           {page === 'config' && <SettingsPage say={say} tab={tab} setTab={setTab} prefs={prefs} setPrefs={setPrefs} />}
         </div>
       </main>
@@ -124,7 +128,7 @@ function SettingsPage({ say, tab, setTab, prefs, setPrefs }: { say: (m: string) 
           [!api.mobile, 'Registro de auditoría de altas, cambios y bajas'], [!api.mobile, 'Copias de seguridad con verificación de integridad'], [!api.mobile, 'Una sola ventana de MiCRM a la vez, para proteger tus datos']
         ].map(([on, t], i) => <li className="li" key={i}>{on ? <Check size={16} style={{ color: 'var(--ok)' }} /> : <Lock size={16} style={{ color: 'var(--muted)' }} />}<span className="grow" style={{ whiteSpace: 'normal' }}>{t as string}{!on && <span className="lbl"> (solo en la app de PC)</span>}</span></li>)}</ul>
         <p className="lbl">Pendiente: inicio de sesión con contraseña y bloqueo por inactividad.</p></div>}
-      {tab === 'integraciones' && soon('Integraciones', ['Google Sheets, Docs y Drive', 'Microsoft 365 (Word, Excel, PowerPoint, OneDrive)', 'Telegram'], 'Todavía no están conectadas; llegarán en hitos posteriores y siempre pedirán tu autorización.')}
+      {tab === 'integraciones' && <TelegramSettings say={say} />}
       {tab === 'audio' && soon('Audio y voz', ['Voz de Windows para que la IA hable', 'Reconocimiento de voz local (Whisper) con descarga automática del modelo', 'Modo pulsar para hablar y conversación continua'], 'Esta sección se activará con la conversación por voz.')}
       {tab === 'notificaciones' && soon('Notificaciones', ['Avisos del sistema para seguimientos', 'Resumen diario'], 'Hoy los seguimientos pendientes se ven en la campana de la parte superior.')}
     </div>
