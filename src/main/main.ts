@@ -13,7 +13,7 @@ import { InteractionService } from './interactions';
 import { Logger } from './logger';
 import { WorkspaceService } from './workspace';
 import { TelegramStore } from './telegram';
-import { chat as aiChat, listModels, testConnection, type ProviderId } from '../shared/ai';
+import { chat as aiChat, listModels, testConnection, transcribeAudio, type ProviderId } from '../shared/ai';
 import { runAssistant, executeProposal, type Proposal } from '../shared/assistant';
 import type Database from 'better-sqlite3';
 
@@ -57,6 +57,19 @@ function createWindow() {
   else win.loadFile(path.join(__dirname, '..', '..', 'dist-ui', 'index.html'));
 }
 
+function isTrustedAppUrl(url: string): boolean {
+  if (url.startsWith('file://')) return true;
+  const devUrl = process.env.VITE_DEV_URL;
+  if (!devUrl) return false;
+  try {
+    const actual = new URL(url), expected = new URL(devUrl);
+    return ['localhost', '127.0.0.1', '[::1]'].includes(expected.hostname) && actual.origin === expected.origin;
+  } catch { return false; }
+}
+function mayUseAppMicrophone(contents: Electron.WebContents | null, url: string): boolean {
+  return !!contents && contents === mainWin?.webContents && isTrustedAppUrl(url);
+}
+
 const handle = <T extends z.ZodTypeAny>(ch: string, schema: T, fn: (a: z.infer<T>) => unknown | Promise<unknown>) =>
   ipcMain.handle(ch, async (_e, raw) => {
     try { return { ok: true, data: await fn(schema.parse(raw)) }; }
@@ -98,6 +111,7 @@ function registerIpc() {
     pending.delete(a.id); return executeProposal(p, clients);
   });
   handle('ai:reject', z.object({ id: z.string().uuid() }), a => { pending.delete(a.id); return true; });
+  handle('voice:transcribe', z.object({ audioBase64: z.string().min(1).max(8_000_000), mimeType: z.enum(['audio/webm','audio/mp4','audio/ogg','audio/wav']) }), a => transcribeAudio(aiStore.resolve(), a.audioBase64, a.mimeType));
   handle('documents:list', none, () => workspace.listDocuments());
   handle('documents:add', z.object({ name: z.string().max(180), format: z.enum(['txt','md','csv','json']), content: z.string().max(200_000) }), a => workspace.addDocument(a));
   handle('documents:remove', z.object({ id: z.number().int().positive() }), a => { workspace.removeDocument(a.id); return true; });
@@ -161,8 +175,20 @@ if (gotLock) app.whenReady().then(() => {
   db = openDatabase(root); clients = new ClientService(db); chatStore = new ChatStore(db); interactions = new InteractionService(db); workspace = new WorkspaceService(db);
   const box = { available: () => safeStorage.isEncryptionAvailable(), encrypt: (s: string) => safeStorage.encryptString(s), decrypt: (b: Buffer) => safeStorage.decryptString(b) };
   aiStore = new AIConfigStore(root, box); telegram = new TelegramStore(root, box);
-  // CSP y cero permisos por defecto
-  session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  // Permite solo micrófono de la ventana MiCRM; mantiene cámara y otros permisos denegados.
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (permission !== 'media') return callback(false);
+    const media = details as { mediaTypes?: string[]; requestingUrl?: string };
+    const audioOnly = !!media.mediaTypes?.includes('audio') && !media.mediaTypes.includes('video');
+    const url = media.requestingUrl || contents?.getURL() || '';
+    callback(audioOnly && mayUseAppMicrophone(contents, url));
+  });
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
+    if (permission !== 'media') return false;
+    const media = details as { mediaType?: string; requestingUrl?: string; isMainFrame?: boolean };
+    const url = media.requestingUrl || contents?.getURL() || '';
+    return media.mediaType === 'audio' && media.isMainFrame === true && mayUseAppMicrophone(contents, url);
+  });
   session.defaultSession.webRequest.onHeadersReceived((d, cb) => cb({ responseHeaders: { ...d.responseHeaders,
     'Content-Security-Policy': ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"] } }));
   registerIpc(); createWindow();
