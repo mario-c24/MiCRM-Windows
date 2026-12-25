@@ -34,7 +34,7 @@ describe('base de datos y clientes', () => {
   it('migra una sola vez (idempotente)', () => {
     openDatabase(root).close();
     const db = openDatabase(root);
-    expect(db.prepare('SELECT COUNT(*) n FROM schema_migrations').get()).toEqual({ n: 2 });
+    expect(db.prepare('SELECT COUNT(*) n FROM schema_migrations').get()).toEqual({ n: 3 });
   });
   it('CRUD, etiquetas, filtros y auditoría', () => {
     const s = new ClientService(openDatabase(root));
@@ -105,3 +105,4 @@ describe('configuración de IA', () => {
     expect(() => st.save({ provider: 'gemini', model: 'm', apiKey: 'AIza123' })).toThrow(/no se guardará en texto plano/);
   });
 });
+
