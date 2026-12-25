@@ -44,6 +44,27 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     CREATE INDEX idx_inter_client ON interactions(client_id, occurred_at DESC);
+  ` },
+  { version: 3, sql: `
+    CREATE TABLE documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      format TEXT NOT NULL CHECK (format IN ('txt','md','csv','json')),
+      content TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE TABLE notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+      body TEXT NOT NULL DEFAULT '',
+      due_at TEXT,
+      completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0,1)),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE INDEX idx_notes_due ON notes(completed, due_at);
+    CREATE INDEX idx_documents_created ON documents(created_at DESC);
   ` }
 ];
 
