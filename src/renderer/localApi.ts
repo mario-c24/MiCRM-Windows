@@ -1,7 +1,7 @@
 import { ClientInput } from '../main/clients';
 import { CLIENT_STATUSES, type Client, type Interaction, type ChatRow, type Note, type SavedDocument } from '../shared/types';
 import { InteractionInput } from '../main/interactions';
-import { chat, listModels, testConnection, type AIConfig, type ProviderId } from '../shared/ai';
+import { chat, listModels, testConnection, transcribeAudio, type AIConfig, type ProviderId } from '../shared/ai';
 import { runAssistant, executeProposal, type ClientsPort, type Proposal } from '../shared/assistant';
 import type { Api, AiParams, PublicAIConfig } from './api';
 
@@ -72,6 +72,7 @@ export const localApi: Api = {
     localStorage.setItem(KI, JSON.stringify([...all, it])); return it; },
   removeInteraction: async id => { localStorage.setItem(KI, JSON.stringify(loadI().filter(i => i.id !== id))); return true; },
   aiHistory: async () => loadH(), aiClearHistory: async () => { localStorage.removeItem(KH); return true; },
+  aiTranscribe: (audioBase64, mimeType) => transcribeAudio(resolve(), audioBase64, mimeType),
   storage: nope, openFolder: nope, createBackup: nope, listBackups: nope, restoreBackup: nope,
   aiConfig: async () => pub(),
   aiSave: async p => { const s = cfg(); if (p.apiKey?.trim()) s.keys[p.provider] = p.apiKey.trim(); s.provider = p.provider; s.model = p.model; s.baseUrl = p.baseUrl?.trim() || undefined;
