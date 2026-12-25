@@ -54,7 +54,7 @@ export default function App() {
         <div className="content page-enter" key={page}>
           {page === 'panel' && <Panel go={go} openClient={openClient} newClient={() => { setStartNew(true); go('clientes'); }} theme={prefs.theme} />}
           {page === 'clientes' && <ClientsPage say={say} openId={openId} clearOpen={() => setOpenId(null)} startNew={startNew} clearNew={() => setStartNew(false)} />}
-          {page === 'asistente' && <Assistant say={say} goSettings={() => { setTab('ia'); go('config'); }} turns={turns} setTurns={setTurns} />}
+          {page === 'asistente' && <Assistant say={say} goSettings={() => { setTab('ia'); go('config'); }} go={go} turns={turns} setTurns={setTurns} />}
           {page === 'documentos' && <DocumentsPage say={say} />}
           {page === 'notas' && <NotesPage say={say} />}
           {page === 'reportes' && <ReportsPage say={say} />}
@@ -129,7 +129,7 @@ function SettingsPage({ say, tab, setTab, prefs, setPrefs }: { say: (m: string) 
         ].map(([on, t], i) => <li className="li" key={i}>{on ? <Check size={16} style={{ color: 'var(--ok)' }} /> : <Lock size={16} style={{ color: 'var(--muted)' }} />}<span className="grow" style={{ whiteSpace: 'normal' }}>{t as string}{!on && <span className="lbl"> (solo en la app de PC)</span>}</span></li>)}</ul>
         <p className="lbl">Pendiente: inicio de sesión con contraseña y bloqueo por inactividad.</p></div>}
       {tab === 'integraciones' && <TelegramSettings say={say} />}
-      {tab === 'audio' && soon('Audio y voz', ['Voz de Windows para que la IA hable', 'Reconocimiento de voz local (Whisper) con descarga automática del modelo', 'Modo pulsar para hablar y conversación continua'], 'Esta sección se activará con la conversación por voz.')}
+      {tab === 'audio' && <div className="glass card" style={{maxWidth:640}}><h2>Voz del asistente</h2><p className="lbl">Abre Asistente y pulsa “Hablar” para dictar una petición en español. La respuesta se lee con la voz disponible en el dispositivo. También puedes decir “abre clientes”, “abre documentos”, “abre notas”, “abre reportes” o “abre ajustes”.</p><p className="lbl">El reconocimiento depende del navegador o dispositivo y requiere permiso de micrófono. La voz se convierte en texto antes de enviarse al proveedor de IA. Las acciones que cambian datos siguen mostrando una propuesta para que la confirmes.</p></div>}
       {tab === 'notificaciones' && soon('Notificaciones', ['Avisos del sistema para seguimientos', 'Resumen diario'], 'Hoy los seguimientos pendientes se ven en la campana de la parte superior.')}
     </div>
   </div>;
