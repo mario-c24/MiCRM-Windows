@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type PublicAIConfig } from './api';
-import { Send, Trash2 } from 'lucide-react';
+import { Send, Trash2, Mic, Volume2 } from 'lucide-react';
 import type { ChatMsg, ProviderId } from '../shared/ai';
 
 type Say = (m: string) => void;
@@ -48,21 +48,44 @@ export function AiSettings({ say }: { say: Say }) {
 }
 
 export interface Turn { role: 'user' | 'assistant'; content: string; proposals?: { id: string; summary: string; state?: 'ok' | 'no' | string }[] }
-export function Assistant({ say, goSettings, turns, setTurns }: { say: Say; goSettings: () => void; turns: Turn[]; setTurns: React.Dispatch<React.SetStateAction<Turn[]>> }) {
+type AppSection = 'panel' | 'clientes' | 'asistente' | 'documentos' | 'notas' | 'reportes' | 'config';
+type SpeechRec = { lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: any) => void) | null; onerror: ((event: any) => void) | null; onend: (() => void) | null; start: () => void; stop: () => void };
+function sectionCommand(text: string): AppSection | undefined {
+  const t = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const open = /^(abre|abrir|ir a|ve a|muestra|ensena|entra a|llevame a|quiero ver)\s+/;
+  const target = t.replace(open, '').replace(/^(la|el|seccion de|seccion)\s+/, '').replace(/[.!?]+$/, '').trim();
+  const map: Record<string, AppSection> = { inicio:'panel', panel:'panel', clientes:'clientes', cliente:'clientes', asistente:'asistente', documentos:'documentos', documento:'documentos', notas:'notas', recordatorios:'notas', reportes:'reportes', ajustes:'config', configuracion:'config', configuraciones:'config' };
+  return open.test(t) ? map[target] : undefined;
+}
+export function Assistant({ say, goSettings, go, turns, setTurns }: { say: Say; goSettings: () => void; go: (p: AppSection) => void; turns: Turn[]; setTurns: React.Dispatch<React.SetStateAction<Turn[]>> }) {
   const [text, setText] = useState(''); const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false); const [voiceReady, setVoiceReady] = useState(false); const recognition = useRef<SpeechRec | null>(null);
   const [ready, setReady] = useState<boolean | null>(null); const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { const w=window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec }; setVoiceReady(!!(w.SpeechRecognition||w.webkitSpeechRecognition)); return () => { recognition.current?.stop(); window.speechSynthesis?.cancel(); }; }, []);
   useEffect(() => { api.aiConfig().then(c => setReady(c.hasKey[c.provider] && !!c.model)).catch(() => setReady(false)); }, []);
   useEffect(() => { if (turns.length === 0) api.aiHistory().then(h => setTurns(h.map(m => ({ role: m.role, content: m.content })))).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const clearAll = async () => { if (!window.confirm('¿Borrar todo el historial del asistente?')) return; await api.aiClearHistory(); setTurns([]); say('Historial borrado'); };
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [turns, busy]);
-  const send = useCallback(async () => {
-    const t = text.trim(); if (!t || busy) return;
+  const send = useCallback(async (spokenText?: string, speakReply = false) => {
+    const t = (spokenText ?? text).trim(); if (!t || busy) return;
+    const target=sectionCommand(t);
+    if(target){setTurns(a=>[...a,{role:'user',content:t},{role:'assistant',content:'Abriendo esa sección.'}]);setText('');if(speakReply){const u=new SpeechSynthesisUtterance('Abriendo esa sección.');u.lang='es-DO';window.speechSynthesis?.speak(u)}go(target);return;}
     const history: ChatMsg[] = turns.map(x => ({ role: x.role, content: x.content }));
     setTurns(a => [...a, { role: 'user', content: t }]); setText(''); setBusy(true);
-    try { const r = await api.aiChat(t, history); setTurns(a => [...a, { role: 'assistant', content: r.reply, proposals: r.proposals }]); }
+    try { const r = await api.aiChat(t, history); setTurns(a => [...a, { role: 'assistant', content: r.reply, proposals: r.proposals }]); if(speakReply&&'speechSynthesis'in window){const u=new SpeechSynthesisUtterance(r.reply);u.lang='es-DO';window.speechSynthesis.cancel();window.speechSynthesis.speak(u);} }
     catch (e: any) { setTurns(a => [...a, { role: 'assistant', content: '⚠ ' + e.message }]); }
     setBusy(false);
-  }, [text, busy, turns, setTurns]);
+  }, [text, busy, turns, setTurns, go]);
+  const startVoice = () => {
+    const w=window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
+    const Ctor=w.SpeechRecognition||w.webkitSpeechRecognition;
+    if(!Ctor){say('El reconocimiento de voz no está disponible en este navegador.');return;}
+    const rec=new Ctor();recognition.current=rec;rec.lang='es-DO';rec.continuous=false;rec.interimResults=false;
+    rec.onend=()=>{setListening(false);if(recognition.current===rec)recognition.current=null;};
+    rec.onresult=(event:any)=>{const heard=String(event.results?.[0]?.[0]?.transcript??'').trim();setListening(false);recognition.current=null;if(heard)void send(heard,true);};
+    rec.onerror=(event:any)=>{setListening(false);recognition.current=null;say(event.error==='not-allowed'?'Permite el uso del micrófono para hablar con MiCRM.':'No pude reconocer la voz. Inténtalo de nuevo.');};
+    rec.start();setListening(true);
+  };
   const decide = async (ti: number, id: string, yes: boolean) => {
     try { const msg = yes ? await api.aiConfirm(id) : (await api.aiReject(id), 'Cancelado'); say(msg);
       setTurns(a => a.map((x, i) => i !== ti ? x : { ...x, proposals: x.proposals?.map(p => p.id === id ? { ...p, state: yes ? 'ok' : 'no' } : p) })); }
@@ -83,7 +106,8 @@ export function Assistant({ say, goSettings, turns, setTurns }: { say: Say; goSe
       <div ref={end} />
     </div>
     <div className="row" style={{ marginBottom: 0 }}>
-      <input aria-label="Mensaje" placeholder="Escribe tu mensaje" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} />
-      <button className="btn pri" disabled={busy || !text.trim()} onClick={send}><Send size={16} />Enviar</button>
+      <input aria-label="Mensaje" placeholder="Escribe tu mensaje" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && void send()} />
+      <button className="btn" aria-label={listening?'Detener micrófono':'Hablar con MiCRM'} title={voiceReady?'Habla en español; la respuesta se leerá en voz alta':'Reconocimiento de voz no disponible en este navegador'} disabled={!voiceReady||busy} onClick={()=>listening?recognition.current?.stop():startVoice()}><Mic size={16} />{listening?'Escuchando…':'Hablar'}</button>
+      <button className="btn pri" disabled={busy || !text.trim()} onClick={()=>void send()}><Send size={16} />Enviar</button>
     </div></div>;
 }
