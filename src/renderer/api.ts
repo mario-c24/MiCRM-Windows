@@ -1,10 +1,11 @@
-import type { Client, StorageInfo, Stats, Interaction, ChatRow } from '../shared/types';
+import type { Client, StorageInfo, Stats, Interaction, ChatRow, Note, SavedDocument } from '../shared/types';
 import type { ChatMsg, ProviderId } from '../shared/ai';
 import { localApi } from './localApi';
 
 export interface PublicAIConfig { provider: ProviderId; model: string; baseUrl: string; hasKey: Record<ProviderId, boolean>; canEncrypt: boolean }
 export interface ChatReply { reply: string; proposals: { id: string; summary: string }[] }
 export interface AiParams { provider: ProviderId; model: string; baseUrl?: string; apiKey?: string }
+export interface TelegramStatus { configured: boolean; chatId: string; canEncrypt: boolean }
 export interface Api {
   mobile: boolean;
   listClients(f?: { search?: string; status?: string }): Promise<Client[]>;
@@ -21,6 +22,12 @@ export interface Api {
   aiModels(p: Omit<AiParams, 'model'>): Promise<string[]>; aiTest(p: AiParams): Promise<string>;
   aiChat(text: string, history: ChatMsg[]): Promise<ChatReply>; aiConfirm(id: string): Promise<string>; aiReject(id: string): Promise<boolean>;
   openKeyPage(t: 'gemini-key' | 'nvidia-key'): Promise<boolean>;
+  docsList(): Promise<SavedDocument[]>; docsAdd(d: { name: string; format: 'txt' | 'md' | 'csv' | 'json'; content: string }): Promise<SavedDocument>;
+  docsRemove(id: number): Promise<boolean>; docsAsk(id: number, question: string): Promise<string>;
+  notesList(): Promise<Note[]>; noteSave(d: { title: string; body: string; due_at: string | null }, id?: number): Promise<Note>;
+  noteSetDone(id: number, done: boolean): Promise<boolean>; noteRemove(id: number): Promise<boolean>;
+  telegramStatus(): Promise<TelegramStatus>; telegramSave(token: string, chatId: string): Promise<TelegramStatus>;
+  telegramSend(message: string): Promise<string>; telegramClear(): Promise<boolean>;
 }
 
 declare global { interface Window { micrm?: { invoke: (c: string, p?: unknown) => Promise<{ ok: boolean; data?: any; error?: string }> } } }
@@ -38,7 +45,10 @@ const ipcApi: Api = {
   createBackup: () => call('backup:create'), listBackups: () => call('backup:list'), restoreBackup: name => call('backup:restore', { name }),
   aiConfig: () => call('ai:getConfig'), aiSave: p => call('ai:saveConfig', p), aiClearKey: provider => call('ai:clearKey', { provider }),
   aiModels: p => call('ai:listModels', p), aiTest: p => call('ai:test', p), aiChat: (text, history) => call('ai:chat', { text, history }),
-  aiConfirm: id => call('ai:confirm', { id }), aiReject: id => call('ai:reject', { id }), openKeyPage: target => call('app:openExternal', { target })
+  aiConfirm: id => call('ai:confirm', { id }), aiReject: id => call('ai:reject', { id }), openKeyPage: target => call('app:openExternal', { target }),
+  docsList: () => call('documents:list'), docsAdd: d => call('documents:add', d), docsRemove: id => call('documents:remove', { id }), docsAsk: (id, question) => call('documents:ask', { id, question }),
+  notesList: () => call('notes:list'), noteSave: (d, id) => call('notes:save', { ...d, id }), noteSetDone: (id, done) => call('notes:done', { id, done }), noteRemove: id => call('notes:remove', { id }),
+  telegramStatus: () => call('telegram:status'), telegramSave: (token, chatId) => call('telegram:save', { token, chatId }), telegramSend: message => call('telegram:send', { message }), telegramClear: () => call('telegram:clear')
 };
 /** En la PC (Electron) usa el proceso principal; en el teléfono (APK) usa almacenamiento local. */
 export const api: Api = typeof window !== 'undefined' && window.micrm ? ipcApi : localApi;
