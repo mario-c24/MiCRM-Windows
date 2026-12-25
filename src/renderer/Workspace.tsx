@@ -104,10 +104,10 @@ export function NotesPage({ say }: { say: Say }) {
 }
 
 export function ReportsPage({ say }: { say: Say }) {
-  const [clients, setClients] = useState<Client[]>([]); const [selectedId, setSelectedId] = useState<number>(); const [interactions, setInteractions] = useState<{kind:string;summary:string;occurred_at:string}[]>([]); const [loading,setLoading]=useState(false);
+  const [clients, setClients] = useState<Client[]>([]); const [selectedId, setSelectedId] = useState<number>(); const [interactions, setInteractions] = useState<{kind:string;summary:string;occurred_at:string}[]>([]); const [loading,setLoading]=useState(false); const [analysis,setAnalysis]=useState(''); const [analyzing,setAnalyzing]=useState(false);
   useEffect(() => { api.listClients().then(setClients).catch(e => say(e.message)); }, []);
   const selected = useMemo(() => clients.find(c => c.id === selectedId), [clients, selectedId]);
-  useEffect(() => { if (!selectedId) { setInteractions([]); return; } setLoading(true); api.interactions(selectedId).then(setInteractions).catch(e => say(e.message)).finally(() => setLoading(false)); }, [selectedId]);
+  useEffect(() => { setAnalysis(''); if (!selectedId) { setInteractions([]); return; } setLoading(true); api.interactions(selectedId).then(setInteractions).catch(e => say(e.message)).finally(() => setLoading(false)); }, [selectedId]);
   const companyReport = async () => {
     const rows: unknown[][] = [['Indicador','Valor'],['Total de clientes',clients.length],['Clientes activos',clients.filter(c=>c.status==='activo').length],['Seguimientos pendientes',clients.filter(c=>c.next_followup&&c.next_followup<=dateToday()).length],['Seguimientos atrasados',clients.filter(c=>c.next_followup&&c.next_followup<dateToday()).length]];
     rows.push([],['Estado','Cantidad']);
@@ -118,19 +118,27 @@ export function ReportsPage({ say }: { say: Say }) {
   };
   const clientReport = async () => {
     if (!selected) return;
-    const rows: unknown[][]=[['Informe individual de cliente'],['Nombre',selected.name],['Empresa',selected.company],['Estado',selected.status],['Correo',selected.email],['Teléfono',selected.phone],['Etiquetas',selected.tags.join(', ')],['Próximo seguimiento',selected.next_followup],['Notas de ficha',selected.notes],[],['Fecha','Tipo','Resumen']];
+    const rows: unknown[][]=[['Informe individual de cliente'],['Nombre',selected.name],['Empresa',selected.company],['Estado',selected.status],['Correo',selected.email],['Teléfono',selected.phone],['Etiquetas',selected.tags.join(', ')],['Próximo seguimiento',selected.next_followup],['Notas de ficha',selected.notes],...(analysis?[[],['Análisis asistido por IA'],[analysis]]:[]),[],['Fecha','Tipo','Resumen']];
     for (const i of interactions) rows.push([i.occurred_at,i.kind,i.summary]);
     downloadCsv(`micrm-cliente-${safeName(selected.name)}-${dateToday()}.csv`,rows);
+  };
+  const analyzeClient = async () => {
+    if (!selected) return;
+    if (!window.confirm(`Se enviarán al proveedor de IA el nombre, empresa, estado, notas e interacciones de ${selected.name}. ¿Generar el análisis?`)) return;
+    setAnalyzing(true); setAnalysis('');
+    try { const r=await api.aiChat(`Analiza esta ficha de CRM en español. Resume la relación, identifica señales observables, riesgos o datos faltantes y propone próximos pasos concretos. No inventes hechos ni hagas inferencias sensibles.\n\nCliente: ${selected.name}\nEmpresa: ${selected.company??''}\nEstado: ${selected.status}\nEtiquetas: ${selected.tags.join(', ')}\nPróximo seguimiento: ${selected.next_followup??'sin fecha'}\nNotas: ${selected.notes??''}\nInteracciones:\n${interactions.map(i=>`${i.occurred_at} · ${i.kind}: ${i.summary}`).join('\n')||'Sin interacciones registradas'}`,[]); setAnalysis(r.reply); }
+    catch(e:any) { say(e.message); } finally { setAnalyzing(false); }
   };
   return <div className="grid2">
     <section className="glass card"><h2>Reporte de la empresa</h2><p className="lbl">Resumen agregado de clientes, estados y seguimientos, con una tabla de clientes.</p>
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(2,minmax(0,1fr))' }}><div className="glass kpi"><span className="lbl">Clientes registrados</span><b className="big">{clients.length}</b></div><div className="glass kpi"><span className="lbl">Activos</span><b className="big">{clients.filter(c=>c.status==='activo').length}</b></div></div>
       <button className="btn pri" disabled={!clients.length} onClick={() => void companyReport()}>Descargar reporte de empresa (CSV)</button>
     </section>
-    <section className="glass card"><h2>Análisis individual de cliente</h2><p className="lbl">Exporta los datos de la ficha y su historial de interacciones. Revisa el archivo antes de compartirlo.</p>
+    <section className="glass card"><h2>Análisis individual de cliente</h2><p className="lbl">Genera un análisis con la IA usando datos de la ficha y su historial, y descarga el reporte CSV. Revisa el archivo antes de compartirlo.</p>
       <div className="f"><label htmlFor="report-client">Cliente</label><select id="report-client" value={selectedId ?? ''} onChange={e=>setSelectedId(Number(e.target.value)||undefined)}><option value="">Selecciona un cliente</option>{clients.map(c=><option key={c.id} value={c.id}>{c.name}{c.company?` · ${c.company}`:''}</option>)}</select></div>
       {selected && <p className="lbl">{selected.status} · {interactions.length} interacciones{loading?' · cargando…':''}</p>}
-      <button className="btn pri" disabled={!selected||loading} onClick={() => void clientReport()}>Descargar análisis individual (CSV)</button>
+      {analysis && <div className="glass card" style={{whiteSpace:'pre-wrap',marginBottom:12}}>{analysis}</div>}
+      <div className="row"><button className="btn" disabled={!selected||loading||analyzing} onClick={()=>void analyzeClient()}>{analyzing?'Analizando…':'Generar análisis con IA'}</button><button className="btn pri" disabled={!selected||loading} onClick={() => void clientReport()}>Descargar reporte individual (CSV)</button></div>
     </section>
   </div>;
 }
