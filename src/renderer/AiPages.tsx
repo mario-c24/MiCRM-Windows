@@ -17,7 +17,7 @@ export function AiSettings({ say }: { say: Say }) {
   if (!cfg) return <p className="sub">Cargando…</p>;
   const has = cfg.hasKey[provider];
   return <>
-    <p className="lbl" style={{ margin: '0 0 12px', maxWidth: 640 }}>Conecta Gemini o NVIDIA con tu propia clave API. Tus preguntas van directo al proveedor y los cambios se hacen dentro de la app, solo si tú confirmas.</p>
+    <p className="lbl" style={{ margin: '0 0 12px', maxWidth: 640 }}>Conecta Gemini o NVIDIA con tu propia clave API. Al usar IA se envía al proveedor configurado la pregunta y los datos de MiCRM que necesite responder. La voz graba hasta 20 segundos, envía el audio a Gemini para transcribirlo y luego envía el texto al proveedor configurado. Revisa sus condiciones y no envíes datos personales sin la autorización o base legal que corresponda. Los cambios propuestos se aplican solo si tú los confirmas.</p>
     <div className="glass card" style={{ maxWidth: 640 }}>
       <div className="f"><label htmlFor="pv">Proveedor</label>
         <select id="pv" value={provider} onChange={e => { setProvider(e.target.value as ProviderId); setModels([]); setRes(null); setModel(''); setKey(''); }}>
@@ -49,7 +49,6 @@ export function AiSettings({ say }: { say: Say }) {
 
 export interface Turn { role: 'user' | 'assistant'; content: string; proposals?: { id: string; summary: string; state?: 'ok' | 'no' | string }[] }
 type AppSection = 'panel' | 'clientes' | 'asistente' | 'documentos' | 'notas' | 'reportes' | 'config';
-type SpeechRec = { lang: string; continuous: boolean; interimResults: boolean; onresult: ((event: any) => void) | null; onerror: ((event: any) => void) | null; onend: (() => void) | null; start: () => void; stop: () => void };
 function sectionCommand(text: string): AppSection | undefined {
   const t = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const open = /^(abre|abrir|ir a|ve a|muestra|ensena|entra a|llevame a|quiero ver)\s+/;
@@ -59,9 +58,9 @@ function sectionCommand(text: string): AppSection | undefined {
 }
 export function Assistant({ say, goSettings, go, turns, setTurns }: { say: Say; goSettings: () => void; go: (p: AppSection) => void; turns: Turn[]; setTurns: React.Dispatch<React.SetStateAction<Turn[]>> }) {
   const [text, setText] = useState(''); const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false); const [voiceReady, setVoiceReady] = useState(false); const recognition = useRef<SpeechRec | null>(null);
+  const [listening, setListening] = useState(false); const [transcribing, setTranscribing] = useState(false); const [voiceReady, setVoiceReady] = useState(false); const recorder = useRef<MediaRecorder | null>(null); const micStream = useRef<MediaStream | null>(null); const recordTimer = useRef<number | undefined>(undefined); const voiceConsent = useRef(false);
   const [ready, setReady] = useState<boolean | null>(null); const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { const w=window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec }; setVoiceReady(!!(w.SpeechRecognition||w.webkitSpeechRecognition)); return () => { recognition.current?.stop(); window.speechSynthesis?.cancel(); }; }, []);
+  useEffect(() => { setVoiceReady(!!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'); return () => { if(recordTimer.current)window.clearTimeout(recordTimer.current); try{recorder.current?.stop()}catch{} micStream.current?.getTracks().forEach(t=>t.stop()); window.speechSynthesis?.cancel(); }; }, []);
   useEffect(() => { api.aiConfig().then(c => setReady(c.hasKey[c.provider] && !!c.model)).catch(() => setReady(false)); }, []);
   useEffect(() => { if (turns.length === 0) api.aiHistory().then(h => setTurns(h.map(m => ({ role: m.role, content: m.content })))).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const clearAll = async () => { if (!window.confirm('¿Borrar todo el historial del asistente?')) return; await api.aiClearHistory(); setTurns([]); say('Historial borrado'); };
@@ -76,15 +75,25 @@ export function Assistant({ say, goSettings, go, turns, setTurns }: { say: Say; 
     catch (e: any) { setTurns(a => [...a, { role: 'assistant', content: '⚠ ' + e.message }]); }
     setBusy(false);
   }, [text, busy, turns, setTurns, go]);
-  const startVoice = () => {
-    const w=window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
-    const Ctor=w.SpeechRecognition||w.webkitSpeechRecognition;
-    if(!Ctor){say('El reconocimiento de voz no está disponible en este navegador.');return;}
-    const rec=new Ctor();recognition.current=rec;rec.lang='es-DO';rec.continuous=false;rec.interimResults=false;
-    rec.onend=()=>{setListening(false);if(recognition.current===rec)recognition.current=null;};
-    rec.onresult=(event:any)=>{const heard=String(event.results?.[0]?.[0]?.transcript??'').trim();setListening(false);recognition.current=null;if(heard)void send(heard,true);};
-    rec.onerror=(event:any)=>{setListening(false);recognition.current=null;say(event.error==='not-allowed'?'Permite el uso del micrófono para hablar con MiCRM.':'No pude reconocer la voz. Inténtalo de nuevo.');};
-    rec.start();setListening(true);
+  const startVoice = async () => {
+    if(!voiceReady){say('Este dispositivo no ofrece captura de audio compatible.');return;}
+    const config=await api.aiConfig();
+    if(config.provider!=='gemini'||!config.hasKey.gemini||!config.model){say('La voz requiere una clave y un modelo Gemini configurados en Ajustes > Inteligencia artificial.');return;}
+    if(!voiceConsent.current){if(!window.confirm('MiCRM grabará hasta 20 segundos y enviará ese audio a Gemini para transcribirlo. Después enviará la transcripción a tu proveedor de IA para responder. No grabes a otras personas sin su autorización. ¿Continuar?'))return;voiceConsent.current=true;}
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});micStream.current=stream;
+      const choices=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'];const chosen=choices.find(m=>MediaRecorder.isTypeSupported(m));
+      const rec=chosen?new MediaRecorder(stream,{mimeType:chosen}):new MediaRecorder(stream);recorder.current=rec;const chunks:BlobPart[]=[];
+      rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+      rec.onerror=()=>say('Falló la captura de audio. Comprueba el micrófono y vuelve a intentarlo.');
+      rec.onstop=async()=>{
+        setListening(false);if(recordTimer.current)window.clearTimeout(recordTimer.current);recordTimer.current=undefined;stream.getTracks().forEach(t=>t.stop());micStream.current=null;recorder.current=null;
+        const blob=new Blob(chunks,{type:rec.mimeType||chosen||'audio/webm'});if(blob.size<1000){say('No se grabó voz. Pulsa el micrófono y habla antes de detenerlo.');return;}
+        setTranscribing(true);try{const raw=new Uint8Array(await blob.arrayBuffer());let binary='';for(let i=0;i<raw.length;i+=0x8000)binary+=String.fromCharCode(...raw.subarray(i,i+0x8000));const base64=btoa(binary);const mime=(blob.type.split(';')[0]||'audio/webm') as 'audio/webm'|'audio/mp4'|'audio/ogg'|'audio/wav';const transcript=await api.aiTranscribe(base64,mime);setText(transcript);setTranscribing(false);void send(transcript,true);}
+        catch(e:any){setTranscribing(false);say(e.message??'No se pudo transcribir el audio.');}
+      };
+      rec.start(250);setListening(true);recordTimer.current=window.setTimeout(()=>{if(rec.state==='recording')rec.stop()},20_000);
+    }catch(e:any){micStream.current?.getTracks().forEach(t=>t.stop());micStream.current=null;const msgs:Record<string,string>={NotAllowedError:'Windows o MiCRM bloqueó el micrófono. Revisa Privacidad y seguridad > Micrófono y permite acceso a aplicaciones de escritorio.',NotFoundError:'Windows no encontró un micrófono. Conecta o habilita uno.',NotReadableError:'No se pudo leer el micrófono. Cierra otras apps que lo estén usando y vuelve a probar.',SecurityError:'Windows bloqueó el acceso al micrófono. Revisa los permisos de privacidad.'};say(msgs[e?.name]??`No se pudo iniciar la grabación: ${e?.message??'revisa el micrófono'}`);}
   };
   const decide = async (ti: number, id: string, yes: boolean) => {
     try { const msg = yes ? await api.aiConfirm(id) : (await api.aiReject(id), 'Cancelado'); say(msg);
@@ -107,7 +116,7 @@ export function Assistant({ say, goSettings, go, turns, setTurns }: { say: Say; 
     </div>
     <div className="row" style={{ marginBottom: 0 }}>
       <input aria-label="Mensaje" placeholder="Escribe tu mensaje" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && void send()} />
-      <button className="btn" aria-label={listening?'Detener micrófono':'Hablar con MiCRM'} title={voiceReady?'Habla en español; la respuesta se leerá en voz alta':'Reconocimiento de voz no disponible en este navegador'} disabled={!voiceReady||busy} onClick={()=>listening?recognition.current?.stop():startVoice()}><Mic size={16} />{listening?'Escuchando…':'Hablar'}</button>
+      <button className="btn" aria-label={listening?'Detener y enviar grabación':'Hablar con MiCRM'} title={voiceReady?'Graba hasta 20 segundos; se envían a Gemini para transcripción':'La captura de audio no está disponible en este dispositivo'} disabled={!voiceReady||busy||transcribing} onClick={()=>listening?recorder.current?.stop():void startVoice()}><Mic size={16} />{listening?'Detener y enviar':transcribing?'Transcribiendo…':'Hablar'}</button>
       <button className="btn pri" disabled={busy || !text.trim()} onClick={()=>void send()}><Send size={16} />Enviar</button>
     </div></div>;
 }
