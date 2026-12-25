@@ -34,7 +34,7 @@ describe('base de datos y clientes', () => {
   it('migra una sola vez (idempotente)', () => {
     openDatabase(root).close();
     const db = openDatabase(root);
-    expect(db.prepare('SELECT COUNT(*) n FROM schema_migrations').get()).toEqual({ n: 3 });
+    expect(db.prepare('SELECT COUNT(*) n FROM schema_migrations').get()).toEqual({ n: 5 });
   });
   it('CRUD, etiquetas, filtros y auditoría', () => {
     const s = new ClientService(openDatabase(root));
@@ -63,6 +63,12 @@ describe('base de datos y clientes', () => {
     const s = new ClientService(openDatabase(root));
     s.create({ name: 'A', next_followup: '2026-12-01' }); s.create({ name: 'B', next_followup: '2027-01-01' });
     expect(s.pendingFollowups('2026-12-10').map(c => c.name)).toEqual(['A']);
+  });
+  it('mantiene los clientes separados por proyecto', () => {
+    const db=openDatabase(root);const a=Number(db.prepare("INSERT INTO projects(name,kind,purpose) VALUES ('Personal','personal','Organización personal')").run().lastInsertRowid);
+    const b=Number(db.prepare("INSERT INTO projects(name,kind,purpose) VALUES ('Empresa','empresa','Gestión de empresa')").run().lastInsertRowid);
+    const s=new ClientService(db);s.setProjectId(a);s.create({name:'Cliente personal'});s.setProjectId(b);s.create({name:'Cliente empresa'});
+    expect(s.list().map(c=>c.name)).toEqual(['Cliente empresa']);s.setProjectId(a);expect(s.list().map(c=>c.name)).toEqual(['Cliente personal']);
   });
 });
 
