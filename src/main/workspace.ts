@@ -35,7 +35,12 @@ export class WorkspaceService {
     if(id===null)this.db.prepare("DELETE FROM project_settings WHERE key='active_project'").run(); else this.db.prepare("INSERT INTO project_settings(key,value) VALUES ('active_project',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(id));
     this.projectId=id;
   }
-  removeProject(id:number):void { const r=this.db.prepare('DELETE FROM projects WHERE id=?').run(id); if(!r.changes)throw new Error('Proyecto no encontrado'); if(this.activeProject()===id)this.setActiveProject(this.listProjects()[0]?.id??null); }
+  removeProject(id:number):void {
+    const p=this.db.prepare('SELECT id FROM projects WHERE id=?').get(id);if(!p)throw new Error('Proyecto no encontrado');
+    const hasData=['clients','interactions','documents','notes','chat_messages'].some(t=>(this.db.prepare(`SELECT 1 FROM ${t} WHERE project_id=? LIMIT 1`).get(id)));
+    if(hasData)throw new Error('No se puede eliminar un proyecto que contiene registros. Primero exporta o quita sus datos.');
+    this.db.prepare('DELETE FROM projects WHERE id=?').run(id);if(this.activeProject()===id)this.setActiveProject(this.listProjects()[0]?.id??null);
+  }
   listDocuments(): SavedDocument[] {
     return this.db.prepare('SELECT id,name,format,content,size_bytes,created_at FROM documents WHERE project_id IS ? ORDER BY created_at DESC,id DESC').all(this.projectId) as SavedDocument[];
   }
