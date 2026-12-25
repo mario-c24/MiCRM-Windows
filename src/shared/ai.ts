@@ -1,7 +1,7 @@
 /** Proveedores de IA (Gemini y compatibles con OpenAI como NVIDIA). Solo usa fetch: sirve en Electron y en el móvil. */
 export type ProviderId = 'gemini' | 'nvidia';
 export interface AIConfig { provider: ProviderId; apiKey: string; model: string; baseUrl?: string }
-export interface ChatMsg { role: 'user' | 'assistant'; content: string }
+export interface ChatMsg { role: 'user' | 'assistant'; content: string; images?: { mimeType: string; data: string }[] }
 
 export const DEFAULT_BASE: Record<ProviderId, string> = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
@@ -48,7 +48,7 @@ export async function chat(c: AIConfig, system: string, msgs: ChatMsg[], opts: {
   if (!c.model) throw new AIError('Elige un modelo');
   if (c.provider === 'gemini') {
     const body: any = { systemInstruction: { parts: [{ text: system }] },
-      contents: msgs.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) };
+      contents: msgs.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }, ...(m.images ?? []).map(i => ({ inline_data: { mime_type: i.mimeType, data: i.data } }))] })) };
     if (opts.json) body.generationConfig = { responseMimeType: 'application/json' };
     const j = await http(`${base(c)}/models/${encodeURIComponent(c.model)}:generateContent`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.apiKey }, body: JSON.stringify(body) }, c.apiKey);
@@ -59,7 +59,7 @@ export async function chat(c: AIConfig, system: string, msgs: ChatMsg[], opts: {
   const j = await http(`${base(c)}/chat/completions`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.apiKey}` },
     body: JSON.stringify({ model: c.model, temperature: 0.2, max_tokens: 1024,
-      messages: [{ role: 'system', content: system }, ...msgs] }) }, c.apiKey);
+      messages: [{ role: 'system', content: system }, ...msgs.map(m => ({ role:m.role, content:m.images?.length ? [{type:'text',text:m.content}, ...m.images.map(i=>({type:'image_url',image_url:{url:`data:${i.mimeType};base64,${i.data}`}}))] : m.content }))] }) }, c.apiKey);
   const out = j.choices?.[0]?.message?.content;
   if (!out) throw new AIError('El modelo no devolvió texto');
   return String(out);

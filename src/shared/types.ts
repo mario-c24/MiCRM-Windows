@@ -17,3 +17,4 @@ export interface Stats {
 export interface ChatRow { id: number; role: 'user' | 'assistant'; content: string; created_at: string }
 export interface SavedDocument { id: number; name: string; format: 'txt' | 'md' | 'csv' | 'json'; content: string; size_bytes: number; created_at: string }
 export interface Note { id: number; title: string; body: string; due_at: string | null; completed: boolean; created_at: string; updated_at: string }
+export interface Project { id: number; name: string; kind: 'personal' | 'empresa'; purpose: string; accounting_focus: string; created_at: string }

@@ -15,7 +15,9 @@ export const ClientInput = z.object({
 export type ClientInputT = z.input<typeof ClientInput>;
 
 export class ClientService {
+  private projectId: number | null = null;
   constructor(private db: Database.Database) {}
+  setProjectId(id: number | null) { this.projectId = id; }
 
   private audit(actor: string, action: string, id: number | null, detail?: string) {
     this.db.prepare('INSERT INTO audit_log(actor,action,entity,entity_id,detail) VALUES (?,?,?,?,?)')
@@ -30,8 +32,8 @@ export class ClientService {
   create(input: unknown, actor = 'usuario'): Client {
     const d = ClientInput.parse(input);
     return this.db.transaction(() => {
-      const r = this.db.prepare(`INSERT INTO clients(name,company,email,phone,status,notes,next_followup) VALUES (?,?,?,?,?,?,?)`)
-        .run(d.name, d.company ?? null, d.email ?? null, d.phone ?? null, d.status, d.notes ?? null, d.next_followup ?? null);
+      const r = this.db.prepare(`INSERT INTO clients(name,company,email,phone,status,notes,next_followup,project_id) VALUES (?,?,?,?,?,?,?,?)`)
+        .run(d.name, d.company ?? null, d.email ?? null, d.phone ?? null, d.status, d.notes ?? null, d.next_followup ?? null, this.projectId);
       const id = Number(r.lastInsertRowid);
       this.setTags(id, d.tags);
       this.audit(actor, 'create', id, d.name);
@@ -43,8 +45,8 @@ export class ClientService {
     const d = ClientInput.parse(input);
     return this.db.transaction(() => {
       const r = this.db.prepare(`UPDATE clients SET name=?,company=?,email=?,phone=?,status=?,notes=?,next_followup=?,
-        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND deleted_at IS NULL`)
-        .run(d.name, d.company ?? null, d.email ?? null, d.phone ?? null, d.status, d.notes ?? null, d.next_followup ?? null, id);
+        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND project_id IS ? AND deleted_at IS NULL`)
+        .run(d.name, d.company ?? null, d.email ?? null, d.phone ?? null, d.status, d.notes ?? null, d.next_followup ?? null, id, this.projectId);
       if (r.changes === 0) throw new Error('Cliente no encontrado');
       this.setTags(id, d.tags);
       this.audit(actor, 'update', id, d.name);
@@ -59,12 +61,12 @@ export class ClientService {
   }
 
   get(id: number): Client | null {
-    const row = this.db.prepare('SELECT * FROM clients WHERE id=? AND deleted_at IS NULL').get(id);
+    const row = this.db.prepare('SELECT * FROM clients WHERE id=? AND project_id IS ? AND deleted_at IS NULL').get(id, this.projectId);
     return row ? this.hydrate(row) : null;
   }
 
   list(opts: { search?: string; status?: string; tag?: string } = {}): Client[] {
-    const where = ['c.deleted_at IS NULL']; const args: any[] = [];
+    const where = ['c.deleted_at IS NULL','c.project_id IS ?']; const args: any[] = [this.projectId];
     if (opts.search?.trim()) {
       const q = `%${opts.search.trim().replace(/[\\%_]/g, m => '\\' + m)}%`;
       where.push(`(c.name LIKE ? ESCAPE '\\' OR c.company LIKE ? ESCAPE '\\' OR c.email LIKE ? ESCAPE '\\' OR c.phone LIKE ? ESCAPE '\\')`);
@@ -78,19 +80,19 @@ export class ClientService {
 
   /** Borrado lógico (recuperable); la confirmación se exige en la capa de UI/IPC. */
   remove(id: number, actor = 'usuario'): void {
-    const r = this.db.prepare(`UPDATE clients SET deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND deleted_at IS NULL`).run(id);
+    const r = this.db.prepare(`UPDATE clients SET deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND project_id IS ? AND deleted_at IS NULL`).run(id, this.projectId);
     if (r.changes === 0) throw new Error('Cliente no encontrado');
     this.audit(actor, 'delete', id);
   }
 
   pendingFollowups(today: string): Client[] {
-    const rows = this.db.prepare(`SELECT * FROM clients WHERE deleted_at IS NULL AND next_followup IS NOT NULL AND next_followup <= ? ORDER BY next_followup`).all(today);
+    const rows = this.db.prepare(`SELECT * FROM clients WHERE project_id IS ? AND deleted_at IS NULL AND next_followup IS NOT NULL AND next_followup <= ? ORDER BY next_followup`).all(this.projectId,today);
     return rows.map(r => this.hydrate(r));
   }
 
   countByStatus(): Record<string, number> {
     const out: Record<string, number> = {};
-    for (const r of this.db.prepare('SELECT status, COUNT(*) n FROM clients WHERE deleted_at IS NULL GROUP BY status').all() as any[]) out[r.status] = r.n;
+    for (const r of this.db.prepare('SELECT status, COUNT(*) n FROM clients WHERE project_id IS ? AND deleted_at IS NULL GROUP BY status').all(this.projectId) as any[]) out[r.status] = r.n;
     return out;
   }
 
@@ -98,7 +100,7 @@ export class ClientService {
   monthlyNew(months: number, today = new Date().toISOString().slice(0, 10)): { month: string; count: number }[] {
     const [y, m] = today.split('-').map(Number); const out: { month: string; count: number }[] = [];
     for (let i = months - 1; i >= 0; i--) { const d = new Date(Date.UTC(y, m - 1 - i, 1)); out.push({ month: d.toISOString().slice(0, 7), count: 0 }); }
-    const rows = this.db.prepare(`SELECT substr(created_at,1,7) ym, COUNT(*) n FROM clients WHERE deleted_at IS NULL AND substr(created_at,1,7) >= ? GROUP BY ym`).all(out[0].month) as any[];
+    const rows = this.db.prepare(`SELECT substr(created_at,1,7) ym, COUNT(*) n FROM clients WHERE project_id IS ? AND deleted_at IS NULL AND substr(created_at,1,7) >= ? GROUP BY ym`).all(this.projectId,out[0].month) as any[];
     for (const r of rows) { const o = out.find(x => x.month === r.ym); if (o) o.count = r.n; }
     return out;
   }
@@ -106,17 +108,17 @@ export class ClientService {
   /** Actividad reciente (altas, cambios, bajas e interacciones) con el nombre del cliente. */
   recentActivity(limit = 8): { at: string; action: string; client: string | null; detail: string | null }[] {
     return this.db.prepare(`SELECT a.at, a.action, c.name AS client, a.detail FROM audit_log a LEFT JOIN clients c ON c.id = a.entity_id AND a.entity='client'
-      WHERE a.entity='client' ORDER BY a.id DESC LIMIT ?`).all(limit) as any;
+      WHERE a.entity='client' AND c.project_id IS ? ORDER BY a.id DESC LIMIT ?`).all(this.projectId,limit) as any;
   }
 
   overdueCount(today: string): number {
-    return (this.db.prepare('SELECT COUNT(*) n FROM clients WHERE deleted_at IS NULL AND next_followup IS NOT NULL AND next_followup < ?').get(today) as any).n;
+    return (this.db.prepare('SELECT COUNT(*) n FROM clients WHERE project_id IS ? AND deleted_at IS NULL AND next_followup IS NOT NULL AND next_followup < ?').get(this.projectId,today) as any).n;
   }
 
   /** Otros contactos de la misma empresa (comparación sin distinguir mayúsculas). */
   peers(id: number): Client[] {
     const c = this.get(id); if (!c?.company?.trim()) return [];
-    const rows = this.db.prepare('SELECT * FROM clients WHERE deleted_at IS NULL AND id<>? AND lower(trim(company)) = lower(trim(?)) ORDER BY name LIMIT 20').all(id, c.company);
+    const rows = this.db.prepare('SELECT * FROM clients WHERE project_id IS ? AND deleted_at IS NULL AND id<>? AND lower(trim(company)) = lower(trim(?)) ORDER BY name LIMIT 20').all(this.projectId,id, c.company);
     return rows.map(r => this.hydrate(r));
   }
 }

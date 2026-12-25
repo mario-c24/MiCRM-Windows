@@ -66,6 +66,29 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     CREATE INDEX idx_notes_due ON notes(completed, due_at);
     CREATE INDEX idx_documents_created ON documents(created_at DESC);
   ` }
+  ,{ version: 4, sql: `
+    CREATE TABLE projects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+      kind TEXT NOT NULL CHECK(kind IN ('personal','empresa')),
+      purpose TEXT NOT NULL,
+      accounting_focus TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE TABLE project_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  ` }
+  ,{ version: 5, sql: `
+    ALTER TABLE clients ADD COLUMN project_id INTEGER REFERENCES projects(id);
+    ALTER TABLE interactions ADD COLUMN project_id INTEGER REFERENCES projects(id);
+    ALTER TABLE documents ADD COLUMN project_id INTEGER REFERENCES projects(id);
+    ALTER TABLE notes ADD COLUMN project_id INTEGER REFERENCES projects(id);
+    ALTER TABLE chat_messages ADD COLUMN project_id INTEGER REFERENCES projects(id);
+    CREATE INDEX idx_clients_project ON clients(project_id,deleted_at,updated_at);
+    CREATE INDEX idx_interactions_project ON interactions(project_id,client_id,occurred_at);
+    CREATE INDEX idx_documents_project ON documents(project_id,created_at);
+    CREATE INDEX idx_notes_project ON notes(project_id,completed,due_at);
+    CREATE INDEX idx_chat_project ON chat_messages(project_id,id);
+  ` }
 ];
 
 export function openDatabase(root: string): DB {

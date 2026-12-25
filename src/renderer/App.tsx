@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import { LayoutDashboard, Users, Sparkles, Settings as Cog, Bell, Sun, Moon, Plus, UserCheck, CalendarClock, MessageCircle, Database, Palette, ShieldCheck, Plug, Mic, BellRing, Bot, Check, Lock, FileText, StickyNote, BarChart3 } from 'lucide-react';
+import { LayoutDashboard, Users, Sparkles, Settings as Cog, Bell, Sun, Moon, Plus, UserCheck, CalendarClock, MessageCircle, Database, Palette, ShieldCheck, Plug, Mic, BellRing, Bot, Check, Lock, FileText, StickyNote, BarChart3, FolderKanban } from 'lucide-react';
 import { api } from './api';
 import { usePrefs, type Prefs } from './prefs';
 import { Backdrop } from './Backdrop';
@@ -9,12 +9,14 @@ import { AiSettings, Assistant, type Turn } from './AiPages';
 import { Storage } from './Storage';
 import { DocumentsPage, NotesPage, ReportsPage, TelegramSettings } from './Workspace';
 import { CLIENT_STATUSES, type Stats } from '../shared/types';
+import { ProjectOnboarding, ProjectsPage } from './Projects';
+import type { Project } from '../shared/types';
 
-type Page = 'panel' | 'clientes' | 'asistente' | 'documentos' | 'notas' | 'reportes' | 'config';
+type Page = 'panel' | 'clientes' | 'asistente' | 'documentos' | 'notas' | 'reportes' | 'proyectos' | 'config';
 type Tab = 'ia' | 'apariencia' | 'almacenamiento' | 'seguridad' | 'integraciones' | 'audio' | 'notificaciones';
 const TITLES: Record<Page, [string, string]> = {
   panel: ['Panel', 'Resumen de tu actividad comercial'], clientes: ['Clientes', 'Fichas, historial y seguimientos'],
-  asistente: ['Asistente', 'Consulta y gestiona con lenguaje natural'], documentos: ['Documentos', 'Importa texto y consúltalo con la IA'], notas: ['Notas', 'Notas y recordatorios'], reportes: ['Reportes', 'Informes de empresa y análisis de clientes'], config: ['Configuración', 'IA, apariencia, seguridad y más']
+  asistente: ['Asistente', 'Consulta y gestiona con lenguaje natural'], documentos: ['Documentos', 'Importa texto y consúltalo con la IA'], notas: ['Notas', 'Notas y recordatorios'], reportes: ['Reportes', 'Informes de empresa y análisis de clientes'], proyectos:['Proyectos','Objetivos y contexto del asistente'], config: ['Configuración', 'IA, apariencia, seguridad y más']
 };
 const today = () => new Date().toISOString().slice(0, 10);
 const ago = (iso: string) => { const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`; };
@@ -23,18 +25,22 @@ const ACTION: Record<string, string> = { create: 'Nuevo cliente', update: 'Clien
 export default function App() {
   const [page, setPage] = useState<Page>('panel'); const [tab, setTab] = useState<Tab>('ia');
   const [prefs, setPrefs] = usePrefs(); const [toast, setToast] = useState(''); const [turns, setTurns] = useState<Turn[]>([]);
+  const [project,setProject]=useState<Project|null>(null);const [projectsLoaded,setProjectsLoaded]=useState(false);
   const [openId, setOpenId] = useState<number | null>(null); const [startNew, setStartNew] = useState(false); const [bell, setBell] = useState(false); const [due, setDue] = useState<Stats | null>(null);
   const say = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(''), 3200); }, []);
   const go = (p: Page) => { setPage(p); setBell(false); };
   const openClient = (id: number) => { setOpenId(id); go('clientes'); };
   useEffect(() => { api.stats().then(setDue).catch(() => {}); }, [page]);
-  const nav: [Page, string, ReactElement][] = [['panel', 'Panel', <LayoutDashboard size={20} />], ['clientes', 'Clientes', <Users size={20} />], ['asistente', 'Asistente', <Sparkles size={20} />], ['documentos', 'Documentos', <FileText size={20} />], ['notas', 'Notas', <StickyNote size={20} />], ['reportes', 'Reportes', <BarChart3 size={20} />], ['config', 'Ajustes', <Cog size={20} />]];
+  useEffect(()=>{Promise.all([api.projectsList(),api.activeProject()]).then(async([ps,id])=>{let current=ps.find(p=>p.id===id);if(!current&&ps[0]){current=ps[0];await api.projectActivate(current.id);}setProject(current??null);setProjectsLoaded(true);}).catch(()=>setProjectsLoaded(true));},[]);
+  const nav: [Page, string, ReactElement][] = [['panel', 'Panel', <LayoutDashboard size={20} />], ['proyectos','Proyectos',<FolderKanban size={20}/>], ['clientes', 'Clientes', <Users size={20} />], ['asistente', 'Asistente', <Sparkles size={20} />], ['documentos', 'Documentos', <FileText size={20} />], ['notas', 'Notas', <StickyNote size={20} />], ['reportes', 'Reportes', <BarChart3 size={20} />], ['config', 'Ajustes', <Cog size={20} />]];
   const alerts = due ? due.followups.length : 0;
+  if(!projectsLoaded)return <div className="app" style={{display:'grid',placeItems:'center'}}>Cargando MiCRM…</div>;
+  if(!project)return <ProjectOnboarding onCreate={p=>{setProject(p);setPage('panel');}} />;
   return <>
     <Backdrop mode={prefs.bg} />
     <div className="app">
       <aside className="glass side" aria-label="Navegación principal">
-        <div className="brand"><b>M</b><span>MiCRM</span></div>
+        <div className="brand"><b>M</b><span>MiCRM</span></div><div className="lbl" style={{padding:'0 12px 8px'}} title={project.purpose}>{project.kind==='empresa'?'Empresa':'Personal'} · {project.name}</div>
         {nav.map(([k, t, ic]) => <button key={k} className={'nav' + (page === k ? ' on' : '')} aria-current={page === k ? 'page' : undefined} aria-label={t} title={t} onClick={() => go(k)}>{ic}<span>{t}</span></button>)}
         <div className="spacer" /><div className="lbl only-desk" style={{ padding: '6px 12px', fontSize: 12 }}>por Mario. A. L. Crea</div>
       </aside>
@@ -58,6 +64,7 @@ export default function App() {
           {page === 'documentos' && <DocumentsPage say={say} />}
           {page === 'notas' && <NotesPage say={say} />}
           {page === 'reportes' && <ReportsPage say={say} />}
+          {page === 'proyectos' && <ProjectsPage say={say} onActivate={id=>{api.projectsList().then(ps=>setProject(ps.find(p=>p.id===id)??null));setTurns([]);}} />}
           {page === 'config' && <SettingsPage say={say} tab={tab} setTab={setTab} prefs={prefs} setPrefs={setPrefs} />}
         </div>
       </main>
