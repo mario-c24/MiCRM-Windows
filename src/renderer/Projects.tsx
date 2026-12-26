@@ -15,7 +15,7 @@ function ProjectForm({initial=empty,save,label='Crear proyecto'}:{initial?:Form;
     <button className="btn pri" disabled={busy||!f.name.trim()||f.purpose.trim().length<8}>{busy?'Guardando…':label}</button>
   </form>;
 }
-export function ProjectOnboarding({onCreate}:{onCreate:(p:Project)=>void}){return <main className="app" style={{display:'grid',placeItems:'center',padding:20}}><div style={{width:'min(640px,100%)'}}><div className="brand" style={{marginBottom:18}}><b>M</b><span>MiCRM</span></div><ProjectForm save={async f=>onCreate(await api.projectSave(f))} label="Crear mi espacio" /></div></main>;}
+export function ProjectOnboarding({onCreate}:{onCreate:(p:Project)=>void}){return <main className="app onboarding" style={{display:'grid',placeItems:'center',padding:20}}><div style={{width:'min(640px,100%)'}}><div className="brand" style={{marginBottom:18}}><b>M</b><span>MiCRM</span></div><ProjectForm save={async f=>onCreate(await api.projectSave(f))} label="Crear mi espacio" /></div></main>;}
 export function ProjectsPage({say,onActivate}:{say:(m:string)=>void;onActivate:(id:number|null)=>void}){
   const [projects,setProjects]=useState<Project[]>([]);const [active,setActive]=useState<number|null>(null);const [adding,setAdding]=useState(false);const [editing,setEditing]=useState<Project|null>(null);
   const refresh=()=>Promise.all([api.projectsList(),api.activeProject()]).then(([p,a])=>{setProjects(p);setActive(a)}).catch(e=>say(e.message));useEffect(()=>{void refresh();},[]);

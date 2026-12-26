@@ -47,6 +47,7 @@ export default function App() {
       <main className="glass main">
         <header className="topbar">
           <div className="t"><h1>{TITLES[page][0]}</h1><p className="sub">{TITLES[page][1]}</p></div>
+          <div className="workspace-chip"><strong>{project.kind === 'empresa' ? 'Empresa' : 'Personal'} · {project.name}</strong></div>
           <div className="acts" style={{ position: 'relative' }}>
             <button className="btn icon" aria-label={`Notificaciones${alerts ? `: ${alerts} seguimientos pendientes` : ''}`} aria-expanded={bell} onClick={() => setBell(b => !b)} style={{ position: 'relative' }}><Bell size={18} />{alerts > 0 && <span className="badge">{alerts}</span>}</button>
             <button className="btn icon" aria-label={prefs.theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} onClick={() => setPrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}>{prefs.theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
